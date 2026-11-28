@@ -78,6 +78,8 @@ outlet_left = outlet_margin
 outlet_right = outlet_left + outlet_width;
 tip_angle = clamp(spout_tip_angle_degrees, 0, 70);
 tip_run = tip_angle == 0 ? 0 : clamp(spout_tip_length, 0, outlet_length - min(5, outlet_length / 2));
+spout_overlap = wall + 0.5;
+mouth_round = min(radius, wall - max(0.8, wall / 4), outlet_length / 3);
 
 hole_radius = clamp(cutout_radius, 2, 12);
 hole_sides = cutout_shape == "hexagon" ? 6 : cutout_shape == "diamond" ? 4 : $fn;
@@ -138,32 +140,26 @@ rear_profile = concat(
     [[width, floor_back + heights[slots - 1]]]
 );
 
-function side_profile(i) =
+function wall_profile(top, back) =
     let(
-        top = floor_back + heights[i],
         start = channel_end - min(4, top_round / 2),
         end = channel_end + min(3.2 * top_round, (depth - channel_end) / 2)
     )
     top_round == 0 ?
-        [[0, front_lip], [channel_end, front_lip], [channel_end, top], [depth, top]] :
-        concat([[0, front_lip]], blend(start, end, front_lip, top), [[depth, top]]);
+        [[0, front_lip], [channel_end, front_lip], [channel_end, top], [back, top]] :
+        concat([[0, front_lip]], blend(start, end, front_lip, top), [[back, top]]);
 
-// An elliptical shoulder begins tangent to the vertical end and flattens at the rim.
-function rounded_shoulder(front, top, run, drop) = [
-    for (step = [0 : 16])
-        let(angle = 90 * step / 16)
-        [front + run * (1 - cos(angle)), top - drop * (1 - sin(angle))]
-];
+function side_profile(i) = wall_profile(floor_back + heights[i], depth);
 
 function divider_profile(i) =
     let(
         top = profile_low(rear_profile, slot_end(i), slot_start(i + 1)) - 0.6,
-        run = min(2.6 * top_round, (depth - channel_end) / 2),
-        drop = min(2.4 * top_round, top - floor_front - 4),
-        shoulder = top_round == 0 ? [[channel_end, top]] :
-            rounded_shoulder(channel_end, top, run, drop)
+        back = depth - wall + 0.5,
+        profile = wall_profile(top, back)
     )
-    concat(shoulder, [[depth - wall + 0.5, top]]);
+    top_round == 0 ? [[channel_end, top], [back, top]] :
+        concat([[channel_end, profile_at(profile, channel_end)]],
+            [for (p = profile) if (p[0] > channel_end) p]);
 
 module rounded_rectangle(length, breadth, r) {
     if (r == 0) {
@@ -236,10 +232,21 @@ module tray_walls() {
                             solid_profile(rear_profile);
             }
         }
-        translate([outlet_left, -eps, -eps])
-            cube([outlet_width, wall + 2 * eps, front_lip + 2 * eps]);
+        translate([0, 0, -eps])
+            linear_extrude(height = front_lip + 2 * eps)
+                spout_plan(0, spout_overlap + eps, eps);
     }
 }
+
+function rim_points(left, right) = [
+    for (side = [0, 1], step = [0 : 6])
+        let(
+            angle = 90 * (side == 0 ? step : 6 - step) / 6,
+            inset = divider_edge_round * (1 - cos(angle)),
+            drop = divider_edge_round * (1 - sin(angle))
+        )
+        [side == 0 ? left + inset : right - inset, drop]
+];
 
 module divider_wall(i) {
     left = slot_end(i);
@@ -249,16 +256,34 @@ module divider_wall(i) {
     if (divider_edge_round <= eps) {
         extrude_along_x(left, right) solid_profile(profile);
     } else {
-        // The divider outline is convex, so the hull follows the shoulder and rounds its rim.
-        hull()
-            for (side = [0, 1], step = [0 : 6]) {
-                angle = 90 * step / 6;
-                inset = divider_edge_round * (1 - cos(angle));
-                drop = divider_edge_round * (1 - sin(angle));
-                x = side == 0 ? left + inset : right - inset - eps;
-                extrude_along_x(x, x + eps)
-                    solid_profile([for (p = profile) [p[0], p[1] - drop]]);
-            }
+        // Join the rounded rim sections station by station to retain the S-shaped wall.
+        rim = rim_points(left, right);
+        x_end = len(rim) - 1;
+        y_end = len(profile) - 1;
+        vertex = function(x, y, roof = 0) 2 * (x * len(profile) + y) + roof;
+        quads = concat(
+            [for (x = [0 : x_end - 1], y = [0 : y_end - 1]) each [
+                [vertex(x, y), vertex(x + 1, y), vertex(x + 1, y + 1), vertex(x, y + 1)],
+                [vertex(x, y, 1), vertex(x, y + 1, 1),
+                    vertex(x + 1, y + 1, 1), vertex(x + 1, y, 1)]
+            ]],
+            [for (x = [0 : x_end - 1]) each [
+                [vertex(x, 0), vertex(x, 0, 1), vertex(x + 1, 0, 1), vertex(x + 1, 0)],
+                [vertex(x, y_end), vertex(x + 1, y_end),
+                    vertex(x + 1, y_end, 1), vertex(x, y_end, 1)]
+            ]],
+            [for (y = [0 : y_end - 1]) each [
+                [vertex(0, y), vertex(0, y + 1), vertex(0, y + 1, 1), vertex(0, y, 1)],
+                [vertex(x_end, y), vertex(x_end, y, 1),
+                    vertex(x_end, y + 1, 1), vertex(x_end, y + 1)]
+            ]]
+        );
+        polyhedron(
+            points = [for (r = rim, p = profile)
+                each [[r[0], p[0], 0], [r[0], p[0], p[1] - r[1]]]],
+            faces = [for (q = quads) each [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]],
+            convexity = 4
+        );
     }
 }
 
@@ -268,68 +293,91 @@ module dividers() {
             divider_wall(i);
 }
 
-// The rails and floor share the same bend and meet the collector at the tray front.
-module spout_profile(rail, overlap) {
-    bend_y = tip_run - outlet_length;
-    bend_top = base + 0.8 * tip_run / outlet_length;
-    back_top = rail ? base + 6.5 : base + 0.8 + 0.8 * overlap / outlet_length;
-    rail_rise = rail ? back_top - bend_top : 0;
+// Keep the shoulder behind the tip bend and within the straight part of the front rim.
+function junction_radius(space) =
+    let(run = min(outlet_length - tip_run, outlet_length - mouth_round - eps))
+    radius == 0 ? 0 : max(0, min(wall + 2 * radius, wall + run, space));
 
-    if (tip_run == 0) {
-        solid_profile([[-outlet_length, base + rail_rise], [overlap, back_top]]);
-    } else {
-        tip_top = bend_top - tip_run * tan(tip_angle);
-        // Hold the specified thickness perpendicular to the inclined outlet floor.
-        tip_wall_depth = base / cos(tip_angle);
-        bend_bottom = min(0, bend_top - tip_wall_depth);
-        polygon([
-            [-outlet_length, tip_top - tip_wall_depth],
-            [bend_y, bend_bottom],
-            [bend_y / 2, 0],
-            [overlap, 0],
-            [overlap, back_top],
-            [bend_y, bend_top + rail_rise],
-            [-outlet_length, tip_top + rail_rise]
-        ]);
+left_junction = junction_radius(outlet_left - radius);
+right_junction = junction_radius(width - radius - outlet_right);
+
+// Each pair of arcs shares a center, keeping the front wall thickness around the turn.
+function spout_edge(edge, direction, reach, inset, back, extension) =
+    reach <= wall + eps ?
+        [[edge - direction * inset, -outlet_length - extension],
+            [edge - direction * inset, back]] :
+        concat(
+            [[edge - direction * inset, -outlet_length - extension]],
+            [for (step = [0 : 24])
+                let(angle = 90 * step / 24)
+                [edge - direction * (reach - (reach - inset) * cos(angle)),
+                    wall - reach + (reach - inset) * sin(angle)]],
+            [[edge - direction * reach, back]]
+        );
+
+module spout_plan(inset, back, extension = 0) {
+    left = spout_edge(outlet_left, 1, left_junction, inset, back, extension);
+    right = spout_edge(outlet_right, -1, right_junction, inset, back, extension);
+    polygon(concat(left, [for (i = [len(right) - 1 : -1 : 0]) right[i]]));
+}
+
+module spout_footprint() {
+    // Clip just the two exposed corners at the lip of the outlet.
+    intersection() {
+        spout_plan(wall, spout_overlap);
+        union() {
+            translate([outlet_left - wall, -outlet_length])
+                rounded_rectangle(outlet_width + 2 * wall, outlet_length + spout_overlap, mouth_round);
+            translate([0, -outlet_length + mouth_round])
+                square([width, outlet_length + spout_overlap]);
+        }
     }
 }
 
-module spout_shoulder(edge, amount, side) {
-    if (amount > eps)
-        translate([edge, 0, 0])
-            scale([side, 1, 1])
-                linear_extrude(height = base + 6.5)
-                    difference() {
-                        translate([-amount, -amount])
-                            square([amount + eps, amount + eps]);
-                        translate([-amount, -amount]) circle(amount);
-                    }
+module spout_profile(rail) {
+    tip_y = -outlet_length;
+    bend_y = tip_run - outlet_length;
+    bend_top = base + 0.8 * tip_run / outlet_length;
+    tip_top = bend_top - tip_run * tan(tip_angle);
+    tip_wall_depth = base / cos(tip_angle);
+    bottom = tip_run == 0 ? [[tip_y, 0], [spout_overlap, 0]] :
+        [[tip_y, tip_top - tip_wall_depth], [bend_y, min(0, bend_top - tip_wall_depth)],
+            [bend_y / 2, 0], [spout_overlap, 0]];
+
+    rail_flat = base + 6.5;
+    straight = outlet_length - tip_run;
+    transition = min(straight - eps, max(0.4 * straight, left_junction - wall, right_junction - wall));
+    rail_top = concat(
+        [[tip_y, tip_top + rail_flat - bend_top]],
+        tip_run == 0 ? [] : [[bend_y, rail_flat]],
+        blend(-transition, 0, rail_flat, front_lip),
+        [[spout_overlap, front_lip]]
+    );
+    floor_top = concat(
+        [[tip_y, tip_top]],
+        tip_run == 0 ? [] : [[bend_y, bend_top]],
+        [[spout_overlap, base + 0.8 + 0.8 * spout_overlap / outlet_length]]
+    );
+    top = rail ? rail_top : floor_top;
+    polygon(concat(bottom, [for (i = [len(top) - 1 : -1 : 0]) top[i]]));
 }
 
 module drain_spout() {
-    overlap = wall + 0.5;
-    left = outlet_left - wall;
-    right = outlet_right + wall;
-    // Round the outer corners while leaving a solid rail at each side of the outlet.
-    mouth_round = min(radius, wall - max(0.8, wall / 4), outlet_length / 3);
-
+    lower = -outlet_length * tan(tip_angle) - base / cos(tip_angle) - eps;
     intersection() {
+        translate([0, 0, lower])
+            linear_extrude(height = front_lip - lower)
+                spout_footprint();
         union() {
-            extrude_along_x(left, right) spout_profile(false, overlap);
-            for (x = [left, outlet_right - 0.03])
-                extrude_along_x(x, x + wall + 0.03)
-                    spout_profile(true, overlap);
+            extrude_along_x(0, width) spout_profile(false);
+            difference() {
+                extrude_along_x(0, width) spout_profile(true);
+                translate([0, 0, lower - eps])
+                    linear_extrude(height = front_lip - lower + 2 * eps)
+                        spout_plan(0, spout_overlap + eps, eps);
+            }
         }
-        clip_bottom = -outlet_length * tan(tip_angle) - base / cos(tip_angle);
-        translate([left, -outlet_length, clip_bottom])
-            linear_extrude(height = base + 7 - clip_bottom)
-                rounded_rectangle(right - left, outlet_length + overlap, mouth_round);
     }
-
-    // Blend the straight part of the spout into the front face of the tray.
-    straight = outlet_length - tip_run;
-    spout_shoulder(left, min(radius, straight, left - radius), 1);
-    spout_shoulder(right, min(radius, straight, width - radius - right), -1);
 }
 
 module bottle_rails() {
