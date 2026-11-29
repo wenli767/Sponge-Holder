@@ -1,0 +1,26 @@
+{
+  "fileFormatVersion": "1",
+  "parameterSets": {
+    "Dawn, Scrub Daddy, and two sponges": {
+      "slot_count": "4",
+      "slot_widths_1_to_4": "[65, 45, 25, 25]",
+      "slot_heights_1_to_4": "[70, 40, 40, 40]",
+      "bottle_support_rails": "false",
+      "tray_depth": "136",
+      "wall_thickness": "2",
+      "corner_radius": "15",
+      "top_corner_radius": "10",
+      "floor_tilt_degrees": "4",
+      "bottom_thickness": "1",
+      "drainage_rib_height": "1.2",
+      "spout_position": "20",
+      "spout_width": "20",
+      "spout_length": "10",
+      "spout_tip_angle_degrees": "35",
+      "spout_tip_length": "5",
+      "cutout_shape": "hexagon",
+      "cutout_radius": "4.5",
+      "cutout_spacing": "3.9"
+    }
+  }
+}
